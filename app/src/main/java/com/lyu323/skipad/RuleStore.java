@@ -287,16 +287,114 @@ public class RuleStore {
     }
     public synchronized void clearLogs() { writeFile(new File(c.getFilesDir(), LOG_FILE), ""); }
 
-    // ---------------- 无障碍状态 ----------------
+    // ---------------- 无障碍状态：三态，不把「系统开关」当成「服务在跑」----------------
 
-    public boolean accessibilityEnabled() {
+    private static final long HEARTBEAT_FRESH_MS = 90000L;
+    private static final String COMPONENT = "com.lyu323.skipad/com.lyu323.skipad.SkipAccessibilityService";
+
+    /** 系统设置里的开关（可能开了但服务并未绑定 / 已被 ROM 冻结） */
+    public boolean systemSwitchOn() {
         try {
             String s = Settings.Secure.getString(c.getContentResolver(),
                     Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
             if (TextUtils.isEmpty(s)) return false;
-            return s.contains("com.lyu323.skipad/com.lyu323.skipad.SkipAccessibilityService")
+            return s.contains(COMPONENT)
                     || s.contains("com.lyu323.skipad/.SkipAccessibilityService")
                     || s.contains("com.lyu323.skipad.SkipAccessibilityService");
         } catch (Exception e) { return false; }
     }
+
+    /** 系统 AccessibilityManager 的已启用服务列表交叉验证 */
+    public boolean managerEnabled() {
+        try {
+            android.view.accessibility.AccessibilityManager am =
+                    (android.view.accessibility.AccessibilityManager)
+                            c.getSystemService(Context.ACCESSIBILITY_SERVICE);
+            if (am == null) return false;
+            java.util.List<android.accessibilityservice.AccessibilityServiceInfo> ls =
+                    am.getEnabledAccessibilityServiceList(
+                            android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
+            if (ls == null) return false;
+            for (int i = 0; i < ls.size(); i++) {
+                String id = ls.get(i).getId();
+                if (id != null && (id.contains("com.lyu323.skipad") || id.equals(COMPONENT))) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    /** 服务自己写的心跳：这是「真的在跑」的唯一可靠信号 */
+    public boolean serviceAlive() {
+        if (!sp.getBoolean("acc_connected", false)) return false;
+        long hb = sp.getLong("heartbeat", 0L);
+        return System.currentTimeMillis() - hb < HEARTBEAT_FRESH_MS;
+    }
+    public void onServiceConnected() {
+        sp.edit().putBoolean("acc_connected", true)
+                .putLong("heartbeat", System.currentTimeMillis()).apply();
+    }
+    public void onServiceDisconnected() {
+        sp.edit().putBoolean("acc_connected", false).apply();
+    }
+    public void heartbeat() { sp.edit().putLong("heartbeat", System.currentTimeMillis()).apply(); }
+    public long heartbeatAt() { return sp.getLong("heartbeat", 0L); }
+    public long connectedAt() { return sp.getLong("connected_at", 0L); }
+    public void markConnected() {
+        sp.edit().putLong("connected_at", System.currentTimeMillis()).apply();
+    }
+
+    /** 兼容旧调用：真正在跑才算开启 */
+    public boolean accessibilityEnabled() { return serviceAlive(); }
+
+    // ---------------- 诊断（全本地，可复现「没效果」到底卡在哪）----------------
+
+    public void diag(String key, String value) {
+        sp.edit().putString("diag_" + key, value).apply();
+    }
+    public String diag(String key) { return sp.getString("diag_" + key, "—"); }
+    public long diagLong(String key) { return sp.getLong("diag_" + key, 0L); }
+    public void diagLong(String key, long v) { sp.edit().putLong("diag_" + key, v).apply(); }
+
+    public java.util.List<String> diagnostics() {
+        java.util.List<String> out = new ArrayList<String>();
+        java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.CHINA);
+        String t = sdf.format(new java.util.Date());
+        out.add("取样时间 " + t);
+        out.add("系统开关：" + (systemSwitchOn() ? "已开启" : "未开启"));
+        out.add("系统服务列表：" + (managerEnabled() ? "已启用" : "未启用/读不到"));
+        long hb = heartbeatAt();
+        out.add("服务心跳：" + (hb == 0 ? "从未连接" :
+                (sdf.format(new java.util.Date(hb)) + "（" +
+                        ((System.currentTimeMillis() - hb) / 1000L) + " 秒前）")));
+        out.add("服务连接：" + (serviceAlive() ? "运行中 ✓" : "未运行 ✗"));
+        long ev = diagLong("last_event");
+        out.add("最近无障碍事件：" + (ev == 0 ? "从未收到" : sdf.format(new java.util.Date(ev))));
+        out.add("最近事件包名：" + diag("last_pkg"));
+        out.add("最近扫描节点数：" + diag("last_nodes"));
+        out.add("最近扫描窗口数：" + diag("last_windows"));
+        out.add("最近命中：" + diag("last_hit"));
+        out.add("最近点击方式：" + diag("last_method"));
+        out.add("累计跳过：" + total() + " 次");
+        out.add("规则：" + ruleCount() + " 条 / 启用 " + enabledCount() + " 条");
+        out.add("总开关：" + (enabled() ? "开" : "关"));
+        out.add("作用域模式：" + (scopeMode() == 0 ? "全部应用" : (scopeMode() == 1 ? "仅选中 " + scopePkgs().size() : "排除 " + scopePkgs().size())));
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+            out.add("电池优化白名单：" + (pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName()) ? "已加入" : "未加入"));
+        } catch (Exception e) { out.add("电池优化白名单：读取失败"); }
+        return out;
+    }
+
+    // ---------------- 新增设置 ----------------
+
+    /** 开屏窗口期（毫秒）：切前台后这段时间内持续轮询，应对广告按钮晚渲染 */
+    public int windowMs() { return sp.getInt("window_ms", 8000); }
+    public void setWindowMs(int v) { sp.edit().putInt("window_ms", v).apply(); }
+    /** 看门狗轮询间隔（毫秒） */
+    public int pollMs() { return sp.getInt("poll_ms", 150); }
+    public void setPollMs(int v) { sp.edit().putInt("poll_ms", v).apply(); }
+    public boolean keepAlive() { return sp.getBoolean("keepalive", true); }
+    public void setKeepAlive(boolean v) { sp.edit().putBoolean("keepalive", v).apply(); }
+    public boolean verifyClick() { return sp.getBoolean("verify", true); }
+    public void setVerifyClick(boolean v) { sp.edit().putBoolean("verify", v).apply(); }
 }
