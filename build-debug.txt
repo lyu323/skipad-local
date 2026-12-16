@@ -6,11 +6,61 @@ warning: [options] bootstrap class path is not set in conjunction with -source 8
 warning: [options] source value 8 is obsolete and will be removed in a future release
 warning: [options] target value 8 is obsolete and will be removed in a future release
 warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
-app/src/main/java/com/lyu323/skipad/SkipAccessibilityService.java:152: error: onRebind(Intent) in SkipAccessibilityService cannot override onRebind(Intent) in Service
-    protected void onRebind(Intent intent) {
-                   ^
-  attempting to assign weaker access privileges; was public
 Note: app/src/main/java/com/lyu323/skipad/MainActivity.java uses or overrides a deprecated API.
 Note: Recompile with -Xlint:deprecation for details.
-1 error
 4 warnings
+=== 2. 编译资源与清单 ===
+=== 3. 固定密钥签名 ===
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::loadLibrary has been called by org.conscrypt.NativeLibraryUtil in an unnamed module (file:/usr/local/lib/android/sdk/build-tools/36.1.0/lib/apksigner.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::loadLibrary has been called by org.conscrypt.NativeLibraryUtil in an unnamed module (file:/usr/local/lib/android/sdk/build-tools/36.1.0/lib/apksigner.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+=== 4. 无联网权限 + 手势能力硬校验 ===
+package: com.lyu323.skipad
+uses-permission: name='android.permission.QUERY_ALL_PACKAGES'
+uses-permission: name='android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
+uses-permission: name='android.permission.POST_NOTIFICATIONS'
+✅ 确认无 INTERNET 权限
+N: android=http://schemas.android.com/apk/res/android (line=2)
+  E: accessibility-service (line=2)
+    A: http://schemas.android.com/apk/res/android:description(0x01010020)=@0x7f010000
+    A: http://schemas.android.com/apk/res/android:summary(0x010101e9)=@0x7f010002
+    A: http://schemas.android.com/apk/res/android:settingsActivity(0x01010225)="com.lyu323.skipad.MainActivity" (Raw: "com.lyu323.skipad.MainActivity")
+    A: http://schemas.android.com/apk/res/android:accessibilityEventTypes(0x01010380)=0x00000820
+    A: http://schemas.android.com/apk/res/android:accessibilityFeedbackType(0x01010382)=0x00000010
+    A: http://schemas.android.com/apk/res/android:notificationTimeout(0x01010383)=100
+    A: http://schemas.android.com/apk/res/android:accessibilityFlags(0x01010384)=0x00000053
+    A: http://schemas.android.com/apk/res/android:canRetrieveWindowContent(0x01010385)=true
+    A: http://schemas.android.com/apk/res/android:canPerformGestures(0x0101050d)=true
+✅ 确认 canPerformGestures 与 canRetrieveWindowContent
+=== 5. 产物 ===
+6bbc9c989f764b4181281abd88be86f20821be85838f4e5b229db11fee1c9d0c  本地跳过.apk
+Archive:  本地跳过.apk
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+     4304  1980-01-01 00:00   AndroidManifest.xml
+      720  1980-01-01 00:00   res/xml/accessibility_service_config.xml
+     1136  1980-01-01 00:00   resources.arsc
+     9657  2026-12-16 15:31   assets/default_rules.json
+    83560  2026-12-16 15:31   classes.dex
+      621  2026-12-16 15:31   META-INF/SKIPAD.SF
+     1261  2026-12-16 15:31   META-INF/SKIPAD.RSA
+      494  2026-12-16 15:31   META-INF/MANIFEST.MF
+---------                     -------
+   101753                     8 files
