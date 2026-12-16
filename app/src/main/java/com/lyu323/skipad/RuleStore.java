@@ -287,10 +287,30 @@ public class RuleStore {
     }
     public synchronized void clearLogs() { writeFile(new File(c.getFilesDir(), LOG_FILE), ""); }
 
-    // ---------------- 无障碍状态：三态，不把「系统开关」当成「服务在跑」----------------
+    // ---------------- 无障碍状态：多证据判定，不再单凭系统开关 / 单凭心跳 ----------------
 
     private static final long HEARTBEAT_FRESH_MS = 90000L;
+    private static final long RUNTIME_FRESH_MS = 120000L;
     private static final String COMPONENT = "com.lyu323.skipad/com.lyu323.skipad.SkipAccessibilityService";
+
+    /**
+     * 进程内权威标志：无障碍服务与 MainActivity 默认同进程，直接共享静态值。
+     * v2 的误报根源是 onUnbind 返回 true 时把 acc_connected 置 false，
+     * 但系统保留绑定后走的是 onRebind 而非 onServiceConnected，心跳再也不写。
+     * v3 用进程内标志 + 最近事件时间戳作为第一证据，SP 心跳只作跨进程兜底。
+     */
+    private static volatile boolean RUNTIME_ALIVE = false;
+    private static volatile long RUNTIME_LAST_EVENT = 0L;
+
+    public static void setRuntimeAlive(boolean v) {
+        RUNTIME_ALIVE = v;
+        if (v) RUNTIME_LAST_EVENT = System.currentTimeMillis();
+    }
+    public static boolean isRuntimeAlive() { return RUNTIME_ALIVE; }
+    public static void noteRuntimeEvent() {
+        if (RUNTIME_ALIVE) RUNTIME_LAST_EVENT = System.currentTimeMillis();
+    }
+    public static long runtimeLastEvent() { return RUNTIME_LAST_EVENT; }
 
     /** 系统设置里的开关（可能开了但服务并未绑定 / 已被 ROM 冻结） */
     public boolean systemSwitchOn() {
@@ -311,9 +331,13 @@ public class RuleStore {
                     (android.view.accessibility.AccessibilityManager)
                             c.getSystemService(Context.ACCESSIBILITY_SERVICE);
             if (am == null) return false;
+            int mask = android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK;
             java.util.List<android.accessibilityservice.AccessibilityServiceInfo> ls =
-                    am.getEnabledAccessibilityServiceList(
-                            android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
+                    am.getEnabledAccessibilityServiceList(mask);
+            if (ls == null || ls.isEmpty()) {
+                ls = am.getEnabledAccessibilityServiceList(
+                        android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_GENERIC);
+            }
             if (ls == null) return false;
             for (int i = 0; i < ls.size(); i++) {
                 String id = ls.get(i).getId();
@@ -323,24 +347,72 @@ public class RuleStore {
         return false;
     }
 
-    /** 服务自己写的心跳：这是「真的在跑」的唯一可靠信号 */
-    public boolean serviceAlive() {
+    /** 跨进程兜底证据：服务自己写的心跳 */
+    public boolean heartbeatFresh() {
         if (!sp.getBoolean("acc_connected", false)) return false;
         long hb = sp.getLong("heartbeat", 0L);
-        return System.currentTimeMillis() - hb < HEARTBEAT_FRESH_MS;
+        return hb > 0L && System.currentTimeMillis() - hb < HEARTBEAT_FRESH_MS;
     }
+
+    /** 进程内证据：服务还在且最近两分钟内确实收过无障碍事件 */
+    public boolean runtimeFresh() {
+        return RUNTIME_ALIVE
+                && (RUNTIME_LAST_EVENT == 0L || System.currentTimeMillis() - RUNTIME_LAST_EVENT < RUNTIME_FRESH_MS);
+    }
+
+    /** 真正在跑：任一可靠证据成立即可，避免系统开关已开但状态显示「没有」 */
+    public boolean serviceAlive() {
+        return runtimeFresh() || heartbeatFresh();
+    }
+
+    /** 判定依据，给用户看，避免「凭什么说没连上」 */
+    public String stateEvidence() {
+        StringBuilder b = new StringBuilder();
+        if (runtimeFresh()) b.append("进程内服务标志✓ / 最近事件 ").append(ago(RUNTIME_LAST_EVENT));
+        else if (RUNTIME_ALIVE) b.append("进程内服务标志✓ 但久未收事件");
+        else b.append("进程内服务标志✗");
+        if (heartbeatFresh()) b.append("、心跳✓");
+        if (managerEnabled()) b.append("、系统服务列表✓");
+        return b.toString();
+    }
+
+    /** 仅用于状态卡文案：开关已开但还没绑定上，可能是系统尚在连接 */
+    public boolean waitingForBind() {
+        return !serviceAlive() && systemSwitchOn() && sp.getLong("connected_at", 0L) == 0L;
+    }
+
+    private static String ago(long t) {
+        if (t <= 0L) return "未知";
+        return ((System.currentTimeMillis() - t) / 1000L) + " 秒前";
+    }
+
     public void onServiceConnected() {
+        // 同步 commit：用户从系统设置返回时立刻能读到，不受 apply 异步落盘影响
         sp.edit().putBoolean("acc_connected", true)
-                .putLong("heartbeat", System.currentTimeMillis()).apply();
+                .putLong("heartbeat", System.currentTimeMillis())
+                .putLong("connected_at", System.currentTimeMillis()).commit();
+        setRuntimeAlive(true);
     }
+    /** onRebind（系统保留绑定后恢复）也要走这里 */
+    public void onServiceResumed() {
+        sp.edit().putBoolean("acc_connected", true)
+                .putLong("heartbeat", System.currentTimeMillis()).commit();
+        setRuntimeAlive(true);
+        diag("bind", "已恢复绑定（onRebind）");
+    }
+    /** 只有服务真正销毁才调用；onUnbind 返回 true 时不能调 */
     public void onServiceDisconnected() {
-        sp.edit().putBoolean("acc_connected", false).apply();
+        sp.edit().putBoolean("acc_connected", false).commit();
+        setRuntimeAlive(false);
     }
-    public void heartbeat() { sp.edit().putLong("heartbeat", System.currentTimeMillis()).apply(); }
+    public void heartbeat() {
+        sp.edit().putLong("heartbeat", System.currentTimeMillis()).commit();
+        if (!RUNTIME_ALIVE) setRuntimeAlive(true); // 看门狗还活着就说明服务活着
+    }
     public long heartbeatAt() { return sp.getLong("heartbeat", 0L); }
     public long connectedAt() { return sp.getLong("connected_at", 0L); }
     public void markConnected() {
-        sp.edit().putLong("connected_at", System.currentTimeMillis()).apply();
+        sp.edit().putLong("connected_at", System.currentTimeMillis()).commit();
     }
 
     /** 兼容旧调用：真正在跑才算开启 */
@@ -367,6 +439,9 @@ public class RuleStore {
                 (sdf.format(new java.util.Date(hb)) + "（" +
                         ((System.currentTimeMillis() - hb) / 1000L) + " 秒前）")));
         out.add("服务连接：" + (serviceAlive() ? "运行中 ✓" : "未运行 ✗"));
+        out.add("判定依据：" + stateEvidence());
+        out.add("绑定轨迹：" + diag("bind"));
+        out.add("进程内最近事件：" + (runtimeLastEvent() == 0 ? "无" : ago(runtimeLastEvent())));
         long ev = diagLong("last_event");
         out.add("最近无障碍事件：" + (ev == 0 ? "从未收到" : sdf.format(new java.util.Date(ev))));
         out.add("最近事件包名：" + diag("last_pkg"));
@@ -382,6 +457,18 @@ public class RuleStore {
             android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
             out.add("电池优化白名单：" + (pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName()) ? "已加入" : "未加入"));
         } catch (Exception e) { out.add("电池优化白名单：读取失败"); }
+        try {
+            boolean granted;
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                granted = c.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            } else {
+                android.app.NotificationManager nm = (android.app.NotificationManager)
+                        c.getSystemService(Context.NOTIFICATION_SERVICE);
+                granted = nm != null && nm.areNotificationsEnabled();
+            }
+            out.add("通知权限：" + (granted ? "已授予（保活通知可显示）" : "未授予（保活与断开提醒显示不出来）"));
+        } catch (Exception e) { out.add("通知权限：读取失败"); }
         return out;
     }
 

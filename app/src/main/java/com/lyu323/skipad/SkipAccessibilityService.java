@@ -122,14 +122,38 @@ public class SkipAccessibilityService extends AccessibilityService {
         }
         store.onServiceConnected();
         store.markConnected();
+        lastHeartbeat = SystemClock.elapsedRealtime();
+        resumeEngine();
+        maybeKeepAlive();
+        store.log("无障碍服务已连接 v3（跨窗口/会话轮询/点击回检）");
+        store.diag("connected", "v3 已连接");
+        store.diag("bind", "onServiceConnected");
+    }
+
+    /** 连接或重连后统一恢复：进程内标志、心跳、看门狗、前台保活 */
+    private void resumeEngine() {
+        RuleStore.setRuntimeAlive(true);
+        store.onServiceResumed();
         store.heartbeat();
         lastHeartbeat = SystemClock.elapsedRealtime();
         running = true;
-        h.removeCallbacks(watchdog);
-        h.postDelayed(watchdog, store.pollMs());
-        maybeKeepAlive();
-        store.log("无障碍服务已连接 v2（跨窗口/会话轮询/点击回检）");
-        store.diag("connected", "v2 已连接");
+        if (h != null) {
+            h.removeCallbacks(watchdog);
+            h.postDelayed(watchdog, store.pollMs());
+        }
+    }
+
+    /**
+     * 关键修复：onUnbind 返回 true 时系统保留绑定，
+     * 配置变更/短暂解绑后走的是 onRebind 而不是 onServiceConnected。
+     * v2 没重写它，导致服务明明在收事件却被判定为「未连接」。
+     */
+    @Override
+    protected void onRebind(Intent intent) {
+        super.onRebind(intent);
+        resumeEngine();
+        store.log("无障碍服务已重连（onRebind）");
+        store.diag("bind", "onRebind 已恢复");
     }
 
     private void maybeKeepAlive() {
@@ -153,6 +177,8 @@ public class SkipAccessibilityService extends AccessibilityService {
         int type = event.getEventType();
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return;
+        // 只要服务还收得到系统回调，就是「服务真的在跑」的最强证据
+        RuleStore.noteRuntimeEvent();
 
         CharSequence p = event.getPackageName();
         String pkg = p == null ? "" : p.toString();
@@ -479,10 +505,15 @@ public class SkipAccessibilityService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(Intent intent) {
-        // 返回 true：配置变更时保持绑定，系统会在环境恢复后自动重连，无需用户再开关一次
-        if (store != null) { store.log("无障碍服务已断开（保留绑定）"); store.onServiceDisconnected(); }
+        // 返回 true：配置变更时保持绑定，系统会在环境恢复后走 onRebind。
+        // 这里绝不能清 acc_connected / setRuntimeAlive(false)，
+        // 否则服务仍在收事件却被状态卡显示「没有」——正是 v3 要修的问题。
         running = false;
         if (h != null) h.removeCallbacks(watchdog);
+        if (store != null) {
+            store.log("无障碍服务暂时解绑（保留绑定，等待 onRebind）");
+            store.diag("bind", "onUnbind（保留绑定）");
+        }
         return true;
     }
 
@@ -490,7 +521,11 @@ public class SkipAccessibilityService extends AccessibilityService {
     public void onDestroy() {
         running = false;
         if (h != null) h.removeCallbacks(watchdog);
-        if (store != null) store.onServiceDisconnected();
+        if (store != null) {
+            store.log("无障碍服务已销毁");
+            store.onServiceDisconnected();
+            store.diag("bind", "onDestroy");
+        }
         super.onDestroy();
     }
 }

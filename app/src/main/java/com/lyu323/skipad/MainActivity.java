@@ -51,6 +51,8 @@ public class MainActivity extends Activity {
     private RuleStore st;
     private LinearLayout content;
     private TextView statusBox;
+    private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean resumed = false;
     private int tab = 0;
     private String ruleQuery = "";
     private String appQuery = "";
@@ -69,18 +71,61 @@ public class MainActivity extends Activity {
         AppInfo(String p, String n) { pkg = p; name = n; }
     }
 
+    private final Runnable statusRefresh = new Runnable() {
+        @Override public void run() {
+            if (!resumed) return;
+            updateStatus();
+            // 停留在诊断页时也跟着刷新，方便从系统设置回来立刻看到变化
+            if (tab == 3) render();
+            uiHandler.postDelayed(this, 2000L);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         st = RuleStore.get(this);
         buildChrome();
         render();
+        requestNotificationPermissionIfNeeded();
+        try {
+            if (st.keepAlive()) {
+                startForegroundService(new Intent(this, KeepAliveService.class));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /** Android 13+ 通知权限是运行时权限，不申请的话保活通知与断开提醒都显示不出来 */
+    private void requestNotificationPermissionIfNeeded() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1001);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == 1001) render();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         render();
+        uiHandler.removeCallbacks(statusRefresh);
+        uiHandler.postDelayed(statusRefresh, 2000L);
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        uiHandler.removeCallbacks(statusRefresh);
+        super.onPause();
     }
 
     // ---------------- 外壳 ----------------
@@ -178,15 +223,20 @@ public class MainActivity extends Activity {
         boolean on = st.enabled();
         int mode = st.scopeMode();
         String scope = mode == 0 ? "全部应用" : (mode == 1 ? "仅选中 " + st.scopePkgs().size() + " 个" : "排除 " + st.scopePkgs().size() + " 个");
+        String serviceText;
+        if (alive) serviceText = "运行中 ✓";
+        else if (sw && st.waitingForBind()) serviceText = "正在等待系统绑定…";
+        else if (sw) serviceText = "未连接 ✗（开关开着但服务没连上）";
+        else serviceText = "未开启 ✗";
         String s = "系统开关：" + (sw ? "已开启" : "未开启")
-                + "   ·   服务：" + (alive ? "运行中 ✓" : "未连接 ✗")
-                + (sw && !alive ? "（开关开着但服务没连上）" : "")
+                + "   ·   服务：" + serviceText
                 + "\n总开关：" + (on ? "开" : "关")
                 + "   ·   累计跳过 " + st.total() + " 次"
                 + "   ·   规则 " + st.ruleCount() + " 条（启用 " + st.enabledCount() + "）"
-                + "\n作用域：" + scope + "   ·   最近事件 " + st.diag("last_pkg");
+                + "\n作用域：" + scope + "   ·   最近事件 " + st.diag("last_pkg")
+                + "\n判定依据：" + st.stateEvidence();
         statusBox.setText(s);
-        statusBox.setTextColor(Color.parseColor(alive ? C_TITLE : C_RED));
+        statusBox.setTextColor(Color.parseColor(alive ? C_TITLE : (sw ? "#B26A00" : C_RED)));
     }
 
     private TextView footNote() {
@@ -532,9 +582,9 @@ public class MainActivity extends Activity {
 
     private void renderDiagnostics() {
         content.addView(sectionTitle("诊断 · 到底卡在哪一步"));
-        TextView info = text("系统设置里开关「已开启」不等于服务真的在跑（HyperOS/MIUI 常见）。" +
-                "此页用服务自己写的心跳判断真实状态，并列出最近一次扫描的节点数，" +
-                "可以直接看出是「服务没连上」「没收到事件」还是「收得到节点但规则没命中」。", 12, C_SUB, false);
+        TextView info = text("v3 用「进程内服务标志 + 最近事件 + 心跳 + 系统服务列表」多证据判定，" +
+                "不再因为一次解绑/配置变更就误报「没有」。此页每 2 秒自动刷新，" +
+                "从系统设置回来应立即变绿；下面还列出判定依据与绑定轨迹。", 12, C_SUB, false);
         info.setPadding(6, 0, 6, 12);
         content.addView(info);
 
@@ -554,9 +604,12 @@ public class MainActivity extends Activity {
         if (!st.systemSwitchOn()) {
             hint = "① 系统开关没开 → 点下面「无障碍设置」，找到「本地跳过 · 开屏广告跳过」启用。" +
                     "若开关是灰的并提示「受限制的设置」：应用信息 → 右上角 ⋮ → 允许受限制的设置。";
+        } else if (st.waitingForBind()) {
+            hint = "② 开关刚给、系统还没完成绑定 → 本页每 2 秒自动刷新，等 5～10 秒。" +
+                    "若一直不变绿，点「重新绑定」把开关关掉再打开一次。";
         } else if (!st.serviceAlive()) {
-            hint = "② 开关开着但服务没连上（截图里列表显示「已关闭」就是这个）→ " +
-                    "先把无障碍开关关掉再打开一次；仍不行就重启手机，并检查省电策略是否「无限制」。" +
+            hint = "② 开关开着但服务没连上（系统列表显示「已关闭」就是这个，HyperOS/MIUI 常见）→ " +
+                    "点「重新绑定」把无障碍开关关掉再打开一次；仍不行就重启手机，并检查省电策略是否「无限制」。" +
                     "小米/红米：应用信息 → 省电策略 → 无限制，再在最近任务里给本应用加锁。";
         } else if ("—".equals(st.diag("last_pkg")) || st.diagLong("last_event") == 0) {
             hint = "③ 服务在跑但还没收到任何无障碍事件 → 切到别的应用再切回来，或打开一个带开屏广告的 App 触发一次。";
@@ -592,10 +645,18 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { render(); }
         }), lp(0, 1f));
         content.addView(row);
+        content.addView(button("重新绑定（关掉无障碍开关再打开一次）", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                st.diag("bind", "用户发起重新绑定");
+                openAccessibility();
+                toast("进系统设置把「本地跳过 · 开屏广告跳过」关掉再打开一次，然后返回本应用");
+            }
+        }));
         content.addView(button("忽略电池优化", new View.OnClickListener() {
             @Override public void onClick(View v) { openBattery(); }
         }));
         content.addView(small("小米/红米必做：应用信息 → 省电策略 → 无限制；最近任务里下拉本应用卡片加锁。仅加电池优化白名单不足以豁免冻结。"));
+        content.addView(small("判定依据说明：进程内服务标志由无障碍服务在本进程内维护，收到系统回调即刷新时间戳；心跳每 20 秒由服务写入本机私有配置；两者任一新鲜即视为服务在跑，系统服务列表只作辅助证据。"));
     }
 
     private void openAppDetails() {
@@ -710,7 +771,8 @@ public class MainActivity extends Activity {
     private void renderAbout() {
         content.addView(sectionTitle("关于与原理"));
         String[] blocks = {
-                "版本 2.0.0 · 包名 com.lyu323.skipad · 全中文界面",
+                "版本 3.0.0 · 包名 com.lyu323.skipad · 全中文界面",
+                "v3 修复「给了权限还是显示没有」：根因是 onUnbind 返回 true 时系统保留绑定、后续走 onRebind 而非 onServiceConnected，v2 却把状态清成了未连接，心跳也停了；v3 重写 onRebind 恢复引擎，改用进程内服务标志 + 最近事件 + 心跳 + 系统服务列表多证据判定，状态卡每 2 秒自动刷新并显示判定依据，等待系统绑定时不再误报。另补 Android 13+ 通知权限运行时申请、系统无障碍状态与亮屏/解锁即时复查、诊断页「重新绑定」入口。",
                 "工作原理：通过 Android 无障碍服务读取当前窗口的控件树，用本地规则匹配「跳过 / 关闭广告」等文字、contentDescription、控件 ID 或开屏 Activity 名，命中后执行节点点击、坐标手势或返回键。",
                 "v2 优化（参考多个开源跳广告项目）：getWindows() 跨窗口取节点（不再只看活动窗口）、开屏窗口期内会话式轮询与看门狗、按包名隔离节流、文字 trim、全链路异常保护、点击 700ms 回检并换方式重试、服务心跳三态检测、前台服务保活、补上 canPerformGestures 让坐标点击真正可用。",
                 "不联网：清单里没有 INTERNET 权限，也没有任何更新检查、规则下发、统计上报或第三方 SDK。规则、日志、计数全部存在应用私有目录，导入导出走系统文件选择器（SAF），不申请外部存储权限。",
