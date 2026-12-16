@@ -1,0 +1,11 @@
+N: android=http://schemas.android.com/apk/res/android (line=2)
+  E: accessibility-service (line=2)
+    A: http://schemas.android.com/apk/res/android:description(0x01010020)=@0x7f010000
+    A: http://schemas.android.com/apk/res/android:summary(0x010101e9)=@0x7f010002
+    A: http://schemas.android.com/apk/res/android:settingsActivity(0x01010225)="com.lyu323.skipad.MainActivity" (Raw: "com.lyu323.skipad.MainActivity")
+    A: http://schemas.android.com/apk/res/android:accessibilityEventTypes(0x01010380)=0x00000820
+    A: http://schemas.android.com/apk/res/android:accessibilityFeedbackType(0x01010382)=0x00000010
+    A: http://schemas.android.com/apk/res/android:notificationTimeout(0x01010383)=100
+    A: http://schemas.android.com/apk/res/android:accessibilityFlags(0x01010384)=0x00000053
+    A: http://schemas.android.com/apk/res/android:canRetrieveWindowContent(0x01010385)=true
+    A: http://schemas.android.com/apk/res/android:canPerformGestures(0x0101050d)=true
