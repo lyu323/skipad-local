@@ -8,6 +8,9 @@ on:
       - 'build-debug.txt'
 permissions:
   contents: write
+concurrency:
+  group: skipad-build
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -65,4 +68,5 @@ jobs:
           git config user.email lyu323@users.noreply.github.com
           git add -A || true
           git commit -m "构建 本地跳过 APK [skip ci]" || echo "无变更"
-          git push || true
+          git pull --rebase origin main || true
+          git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
