@@ -50,17 +50,17 @@ N: android=http://schemas.android.com/apk/res/android (line=2)
     A: http://schemas.android.com/apk/res/android:canPerformGestures(0x0101050d)=true
 ✅ 确认 canPerformGestures 与 canRetrieveWindowContent
 === 5. 产物 ===
-4c975c065c1a70c9494f9e03d35d70d2797813582b771cf3e08766e40ca7bc7f  本地跳过.apk
+4ca868d32450c324abdad5f670141f4bcd139eebdaf3da8eceaef37bdc267cc8  本地跳过.apk
 Archive:  本地跳过.apk
   Length      Date    Time    Name
 ---------  ---------- -----   ----
      4304  1980-01-01 00:00   AndroidManifest.xml
       720  1980-01-01 00:00   res/xml/accessibility_service_config.xml
      1136  1980-01-01 00:00   resources.arsc
-     9657  2026-12-16 14:05   assets/default_rules.json
-    74336  2026-12-16 14:05   classes.dex
-      621  2026-12-16 14:05   META-INF/SKIPAD.SF
-     1261  2026-12-16 14:05   META-INF/SKIPAD.RSA
-      494  2026-12-16 14:05   META-INF/MANIFEST.MF
+     9657  2026-12-16 14:08   assets/default_rules.json
+    74336  2026-12-16 14:08   classes.dex
+      621  2026-12-16 14:08   META-INF/SKIPAD.SF
+     1261  2026-12-16 14:08   META-INF/SKIPAD.RSA
+      494  2026-12-16 14:08   META-INF/MANIFEST.MF
 ---------                     -------
     92529                     8 files
