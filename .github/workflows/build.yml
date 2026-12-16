@@ -1,0 +1,64 @@
+name: build-apk
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '本地跳过.apk'
+      - 'build-debug.txt'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 编译全离线跳过工具 APK
+        run: |
+          exec > >(tee build-debug.txt) 2>&1
+          set -e
+          SDK=/usr/local/lib/android/sdk
+          BT=$(ls -d "$SDK"/build-tools/3* | sort -V | grep -v '3[7-9]' | tail -1)
+          PLAT=$(ls -d "$SDK"/platforms/android-3* | sort -V | grep -v beta | tail -1)
+          AJ="$PLAT/android.jar"
+          echo "BT=$BT  AJ=$AJ"
+          echo "=== 1. 编译 Java ==="
+          rm -rf build && mkdir -p build/classes build/dex build/stage
+          javac -encoding UTF-8 -source 8 -target 8 -cp "$AJ" -d build/classes \
+            $(find app/src/main/java -name '*.java')
+          "$BT/d8" --lib "$AJ" --min-api 26 --output build/dex $(find build/classes -name '*.class')
+          cp build/dex/classes.dex build/stage/classes.dex
+          echo "=== 2. 编译资源与清单 ==="
+          "$BT/aapt2" compile --dir app/src/main/res -o build/res.zip
+          "$BT/aapt2" link -I "$AJ" --manifest app/src/main/AndroidManifest.xml \
+            --min-sdk-version 26 --target-sdk-version 34 -o build/base.apk build/res.zip
+          cp build/base.apk build/unsigned.apk
+          mkdir -p build/stage/assets
+          cp app/src/main/assets/default_rules.json build/stage/assets/
+          (cd build/stage && zip -q -r -0 ../unsigned.apk .)
+          echo "=== 3. 固定密钥签名 ==="
+          KEY=signing/skipad.jks
+          [ -f "$KEY" ] || { echo "缺少固定密钥"; exit 1; }
+          "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
+          "$BT/apksigner" sign --ks "$KEY" --ks-pass pass:skipad2026 \
+            --key-pass pass:skipad2026 --v1-signing-enabled true --v2-signing-enabled true \
+            --out 本地跳过.apk build/aligned.apk
+          "$BT/apksigner" verify --verbose 本地跳过.apk | head -12
+          echo "=== 4. 无联网权限硬校验 ==="
+          "$BT/aapt2" dump permissions 本地跳过.apk | tee permissions.txt
+          if grep -q 'android.permission.INTERNET' permissions.txt; then
+            echo "错误：APK 意外包含 INTERNET 权限"; exit 1
+          fi
+          echo "✅ 确认无 INTERNET 权限"
+          echo "=== 5. 产物 ==="
+          sha256sum 本地跳过.apk
+          unzip -l 本地跳过.apk | head -30
+      - name: 回写 APK 与日志
+        if: always()
+        run: |
+          git config user.name lyu323
+          git config user.email lyu323@users.noreply.github.com
+          git add -A || true
+          git commit -m "构建 本地跳过 APK [skip ci]" || echo "无变更"
+          git push || true
