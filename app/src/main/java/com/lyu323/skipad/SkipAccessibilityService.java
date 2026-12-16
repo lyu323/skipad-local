@@ -149,7 +149,7 @@ public class SkipAccessibilityService extends AccessibilityService {
      * v2 没重写它，导致服务明明在收事件却被判定为「未连接」。
      */
     @Override
-    protected void onRebind(Intent intent) {
+    public void onRebind(Intent intent) {
         super.onRebind(intent);
         resumeEngine();
         store.log("无障碍服务已重连（onRebind）");
