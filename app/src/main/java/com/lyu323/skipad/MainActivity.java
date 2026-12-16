@@ -122,7 +122,7 @@ public class MainActivity extends Activity {
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setPadding(16, 0, 16, 8);
         tabs.setTag("tabbar");
-        final String[] names = { "规则", "应用", "日志", "设置", "关于" };
+        final String[] names = { "规则", "应用", "日志", "诊断", "设置", "关于" };
         for (int i = 0; i < names.length; i++) {
             final int idx = i;
             final TextView t = text(names[i], 14, C_SUB, true);
@@ -165,24 +165,28 @@ public class MainActivity extends Activity {
             case 0: renderRules(); break;
             case 1: renderApps(); break;
             case 2: renderLogs(); break;
-            case 3: renderSettings(); break;
+            case 3: renderDiagnostics(); break;
+            case 4: renderSettings(); break;
             default: renderAbout(); break;
         }
         content.addView(footNote());
     }
 
     private void updateStatus() {
-        boolean acc = st.accessibilityEnabled();
+        boolean sw = st.systemSwitchOn();
+        boolean alive = st.serviceAlive();
         boolean on = st.enabled();
         int mode = st.scopeMode();
         String scope = mode == 0 ? "全部应用" : (mode == 1 ? "仅选中 " + st.scopePkgs().size() + " 个" : "排除 " + st.scopePkgs().size() + " 个");
-        String s = "无障碍服务：" + (acc ? "已开启 ✓" : "未开启 ✗")
-                + "    总开关：" + (on ? "开" : "关")
-                + "\n累计跳过：" + st.total() + " 次"
-                + "    规则：" + st.ruleCount() + " 条（启用 " + st.enabledCount() + "）"
-                + "\n作用域：" + scope;
+        String s = "系统开关：" + (sw ? "已开启" : "未开启")
+                + "   ·   服务：" + (alive ? "运行中 ✓" : "未连接 ✗")
+                + (sw && !alive ? "（开关开着但服务没连上）" : "")
+                + "\n总开关：" + (on ? "开" : "关")
+                + "   ·   累计跳过 " + st.total() + " 次"
+                + "   ·   规则 " + st.ruleCount() + " 条（启用 " + st.enabledCount() + "）"
+                + "\n作用域：" + scope + "   ·   最近事件 " + st.diag("last_pkg");
         statusBox.setText(s);
-        statusBox.setTextColor(Color.parseColor(acc ? C_TITLE : C_RED));
+        statusBox.setTextColor(Color.parseColor(alive ? C_TITLE : C_RED));
     }
 
     private TextView footNote() {
@@ -317,7 +321,7 @@ public class MainActivity extends Activity {
 
     private void confirmReset() {
         new AlertDialog.Builder(this).setTitle("恢复默认规则")
-                .setMessage("会清空全部自定义规则与开关状态，恢复到内置 25 条。")
+                .setMessage("会清空全部自定义规则与开关状态，恢复到内置 36 条。")
                 .setPositiveButton("恢复", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         st.resetDefault(); toast("已恢复默认"); render();
@@ -524,6 +528,84 @@ public class MainActivity extends Activity {
         content.addView(box);
     }
 
+    // ---------------- 诊断页 ----------------
+
+    private void renderDiagnostics() {
+        content.addView(sectionTitle("诊断 · 到底卡在哪一步"));
+        TextView info = text("系统设置里开关「已开启」不等于服务真的在跑（HyperOS/MIUI 常见）。" +
+                "此页用服务自己写的心跳判断真实状态，并列出最近一次扫描的节点数，" +
+                "可以直接看出是「服务没连上」「没收到事件」还是「收得到节点但规则没命中」。", 12, C_SUB, false);
+        info.setPadding(6, 0, 6, 12);
+        content.addView(info);
+
+        List<String> ds = st.diagnostics();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundDrawable(cardDrawable(C_CARD, 18));
+        box.setPadding(20, 14, 20, 14);
+        for (int i = 0; i < ds.size(); i++) {
+            TextView t = text(ds.get(i), 12, i == 4 ? C_GREEN : "#44506A", i == 4);
+            t.setPadding(0, 3, 0, 3);
+            box.addView(t);
+        }
+        content.addView(box);
+
+        String hint;
+        if (!st.systemSwitchOn()) {
+            hint = "① 系统开关没开 → 点下面「无障碍设置」，找到「本地跳过 · 开屏广告跳过」启用。" +
+                    "若开关是灰的并提示「受限制的设置」：应用信息 → 右上角 ⋮ → 允许受限制的设置。";
+        } else if (!st.serviceAlive()) {
+            hint = "② 开关开着但服务没连上（截图里列表显示「已关闭」就是这个）→ " +
+                    "先把无障碍开关关掉再打开一次；仍不行就重启手机，并检查省电策略是否「无限制」。" +
+                    "小米/红米：应用信息 → 省电策略 → 无限制，再在最近任务里给本应用加锁。";
+        } else if ("—".equals(st.diag("last_pkg")) || st.diagLong("last_event") == 0) {
+            hint = "③ 服务在跑但还没收到任何无障碍事件 → 切到别的应用再切回来，或打开一个带开屏广告的 App 触发一次。";
+        } else if ("0".equals(st.diag("last_nodes"))) {
+            hint = "④ 收得到事件但节点数为 0 → 检查无障碍服务是否被系统降级，确认没有别的自动化工具抢占；" +
+                    "部分 App 用自绘界面，无障碍读不到，可尝试开屏返回键规则。";
+        } else if ("—".equals(st.diag("last_hit"))) {
+            hint = "⑤ 节点读到了但规则没命中 → 在「规则」页开启宽松模式，或按目标 App 补一条控件 ID / 文字规则；" +
+                    "同时确认「设置」里的总开关与「应用」页作用域没把它排除。";
+        } else {
+            hint = "✓ 已在正常命中。若某个 App 仍跳不掉，看「日志」页最近记录与诊断里的点击方式，" +
+                    "必要时开启坐标点击兜底与点击回检。";
+        }
+        LinearLayout hb = new LinearLayout(this);
+        hb.setOrientation(LinearLayout.VERTICAL);
+        hb.setBackgroundDrawable(cardDrawable("#FFF6E5", 18));
+        hb.setPadding(20, 16, 20, 16);
+        TextView ht = text(hint, 13, "#8A5A00", false);
+        hb.addView(ht);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
+        hp.setMargins(0, 12, 0, 12);
+        content.addView(hb, hp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(button("无障碍设置", new View.OnClickListener() {
+            @Override public void onClick(View v) { openAccessibility(); }
+        }), lp(0, 1f));
+        row.addView(button("应用信息", new View.OnClickListener() {
+            @Override public void onClick(View v) { openAppDetails(); }
+        }), lp(0, 1f));
+        row.addView(button("刷新", new View.OnClickListener() {
+            @Override public void onClick(View v) { render(); }
+        }), lp(0, 1f));
+        content.addView(row);
+        content.addView(button("忽略电池优化", new View.OnClickListener() {
+            @Override public void onClick(View v) { openBattery(); }
+        }));
+        content.addView(small("小米/红米必做：应用信息 → 省电策略 → 无限制；最近任务里下拉本应用卡片加锁。仅加电池优化白名单不足以豁免冻结。"));
+    }
+
+    private void openAppDetails() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) { toast("无法打开应用信息"); }
+    }
+
     // ---------------- 设置页 ----------------
 
     private void renderSettings() {
@@ -552,6 +634,39 @@ public class MainActivity extends Activity {
                 new CompoundButton.OnCheckedChangeListener() {
                     @Override public void onCheckedChanged(CompoundButton b, boolean v) { st.setLogEnabled(v); }
                 }));
+        content.addView(switchRow("点击回检与重试", "点击 700ms 后复查目标是否还在，未生效自动换方式重试 2 次", st.verifyClick(),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton b, boolean v) { st.setVerifyClick(v); }
+                }));
+        content.addView(switchRow("前台保活", "最低优先级常驻通知，防止国产 ROM 冻结进程", st.keepAlive(),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton b, boolean v) {
+                        st.setKeepAlive(v);
+                        try {
+                            if (v) startForegroundService(new Intent(MainActivity.this, KeepAliveService.class));
+                            else stopService(new Intent(MainActivity.this, KeepAliveService.class));
+                        } catch (Exception ignored) {}
+                    }
+                }));
+
+        final EditText wm = edit(String.valueOf(st.windowMs()), "开屏窗口期（毫秒，2000–20000）");
+        wm.setInputType(InputType.TYPE_CLASS_NUMBER);
+        final EditText pm = edit(String.valueOf(st.pollMs()), "轮询间隔（毫秒，80–1000）");
+        pm.setInputType(InputType.TYPE_CLASS_NUMBER);
+        content.addView(text("开屏窗口期（切前台后持续找跳过按钮的时长）", 13, C_TITLE, true));
+        content.addView(wm);
+        content.addView(text("看门狗轮询间隔", 13, C_TITLE, true));
+        content.addView(pm);
+        content.addView(button("保存轮询参数", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    int w = Math.max(2000, Math.min(20000, Integer.parseInt(wm.getText().toString().trim())));
+                    int p = Math.max(80, Math.min(1000, Integer.parseInt(pm.getText().toString().trim())));
+                    st.setWindowMs(w); st.setPollMs(p);
+                    toast("已保存：窗口期 " + w + "ms / 轮询 " + p + "ms");
+                } catch (Exception e) { toast("请输入数字"); }
+            }
+        }));
 
         final EditText cd = edit(String.valueOf(st.cooldown()), "全局最小冷却（毫秒，100–5000）");
         cd.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -574,6 +689,9 @@ public class MainActivity extends Activity {
         row.addView(button("清除统计", new View.OnClickListener() {
             @Override public void onClick(View v) { st.clearTotal(); toast("已清零"); render(); }
         }), lp(0, 1f));
+        row.addView(button("应用信息", new View.OnClickListener() {
+            @Override public void onClick(View v) { openAppDetails(); }
+        }), lp(0, 1f));
         content.addView(row);
         content.addView(button("恢复默认规则", new View.OnClickListener() {
             @Override public void onClick(View v) { confirmReset(); }
@@ -592,12 +710,13 @@ public class MainActivity extends Activity {
     private void renderAbout() {
         content.addView(sectionTitle("关于与原理"));
         String[] blocks = {
-                "版本 1.0.0 · 包名 com.lyu323.skipad · 全中文界面",
+                "版本 2.0.0 · 包名 com.lyu323.skipad · 全中文界面",
                 "工作原理：通过 Android 无障碍服务读取当前窗口的控件树，用本地规则匹配「跳过 / 关闭广告」等文字、contentDescription、控件 ID 或开屏 Activity 名，命中后执行节点点击、坐标手势或返回键。",
+                "v2 优化（参考多个开源跳广告项目）：getWindows() 跨窗口取节点（不再只看活动窗口）、开屏窗口期内会话式轮询与看门狗、按包名隔离节流、文字 trim、全链路异常保护、点击 700ms 回检并换方式重试、服务心跳三态检测、前台服务保活、补上 canPerformGestures 让坐标点击真正可用。",
                 "不联网：清单里没有 INTERNET 权限，也没有任何更新检查、规则下发、统计上报或第三方 SDK。规则、日志、计数全部存在应用私有目录，导入导出走系统文件选择器（SAF），不申请外部存储权限。",
                 "隐私边界：只读取窗口控件用于匹配点击，不读取账号、聊天内容、短信或通讯录；不会修改其他应用安装包。",
-                "功能：25 条内置通用规则（可在规则页增删改）、宽松模式、应用白名单/黑名单、坐标与返回键兜底、防重复冷却、命中日志、累计统计、规则 JSON 导入导出、恢复默认。",
-                "使用建议：先「开启无障碍」→ 打开系统无障碍设置 → 找到「本地跳过 · 开屏广告跳过」并启用 → 回到本应用看状态卡变绿。若被系统杀掉，在「设置 → 忽略电池优化」里放行。",
+                "功能：36 条内置通用规则（可在规则页增删改）、宽松模式、应用白名单/黑名单、坐标与返回键兜底、防重复冷却、命中日志、累计统计、规则 JSON 导入导出、恢复默认。",
+                "使用建议：先「开启无障碍」→ 打开系统无障碍设置 → 找到「本地跳过 · 开屏广告跳过」并启用 → 回到本应用看状态卡「服务：运行中 ✓」。没效果就打开「诊断」页，它会明确告诉你卡在系统开关、服务连接、事件、节点还是规则命中；小米/红米还需在应用信息里把省电策略改为「无限制」并在最近任务加锁。",
                 "已知限制：Canvas / SurfaceView 上自绘的跳过按钮无障碍读不到；广告晚于扫描窗口出现可能漏掉；部分 ROM 会限制后台无障碍服务。这类情况可在规则页针对具体 App 补一条控件 ID 或 Activity 返回规则。",
                 "合规：仅用于跳过本机开屏广告的通用工具，不针对特定服务做破解、不提供任何订阅、节点或远程配置。"
         };
