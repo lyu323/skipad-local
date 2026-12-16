@@ -1,0 +1,51 @@
+BT=/usr/local/lib/android/sdk/build-tools/36.1.0  AJ=/usr/local/lib/android/sdk/platforms/android-37.2/android.jar
+=== 1. 编译 Java ===
+warning: [options] bootstrap class path is not set in conjunction with -source 8
+  not setting the bootstrap class path may lead to class files that cannot run on JDK 8
+    --release 8 is recommended instead of -source 8 -target 8 because it sets the bootstrap class path automatically
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+Note: app/src/main/java/com/lyu323/skipad/MainActivity.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+4 warnings
+=== 2. 编译资源与清单 ===
+=== 3. 固定密钥签名 ===
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::loadLibrary has been called by org.conscrypt.NativeLibraryUtil in an unnamed module (file:/usr/local/lib/android/sdk/build-tools/36.1.0/lib/apksigner.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::loadLibrary has been called by org.conscrypt.NativeLibraryUtil in an unnamed module (file:/usr/local/lib/android/sdk/build-tools/36.1.0/lib/apksigner.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+=== 4. 无联网权限硬校验 ===
+package: com.lyu323.skipad
+uses-permission: name='android.permission.QUERY_ALL_PACKAGES'
+uses-permission: name='android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
+✅ 确认无 INTERNET 权限
+=== 5. 产物 ===
+657d915b3e257a349f82bff5b691f7b6392daa31060d3ef8a1c2f7fd1a7e088a  本地跳过.apk
+Archive:  本地跳过.apk
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+     3292  1980-01-01 00:00   AndroidManifest.xml
+      672  1980-01-01 00:00   res/xml/accessibility_service_config.xml
+     1136  1980-01-01 00:00   resources.arsc
+     6883  2026-12-16 13:05   assets/default_rules.json
+    52800  2026-12-16 13:05   classes.dex
+      621  2026-12-16 13:05   META-INF/SKIPAD.SF
+     1261  2026-12-16 13:05   META-INF/SKIPAD.RSA
+      494  2026-12-16 13:05   META-INF/MANIFEST.MF
+---------                     -------
+    67159                     8 files
