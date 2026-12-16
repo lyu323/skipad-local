@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="acc_label">本地跳过 · 开屏广告跳过</string>
+    <string name="acc_desc">纯本地运行的开屏广告跳过工具。读取窗口中的「跳过 / 关闭广告」按钮文字与控件标识并自动点击，不联网、不上传、不读取账号与聊天内容。</string>
+    <string name="acc_summary">自动点击开屏广告的跳过按钮</string>
+</resources>
